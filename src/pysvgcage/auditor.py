@@ -20,7 +20,10 @@ def _input_size(source: object) -> int:
     if type(source) is bytes:
         return len(source)
     if isinstance(source, (bytearray, memoryview)):
-        return int(source.nbytes) if isinstance(source, memoryview) else len(source)
+        try:
+            return int(source.nbytes) if isinstance(source, memoryview) else len(source)
+        except ValueError:
+            return 0
     return 0
 
 
@@ -80,8 +83,9 @@ def audit_svg(source: object, *, policy: object = None, **options: object) -> Sv
         return _report_for_error(error, byte_count, parse_stats)
 
     unsafe = [finding for finding in result.findings if finding.severity in ("high", "critical")]
+    findings_overflowed = result.stats.findings > len(result.findings)
     stats = result.stats
-    return SvgAuditReport(not unsafe, result.findings, stats)
+    return SvgAuditReport(not unsafe and not findings_overflowed, result.findings, stats)
 
 
 def validate_svg(source: object, *, policy: object = None, **options: object) -> SvgAuditReport:

@@ -5,6 +5,7 @@ import dataclasses
 from dataclasses import dataclass, field
 from typing import Any, FrozenSet, Iterable, Mapping, Optional, Tuple
 
+from ._immutable import harden_frozen_dataclass
 from .errors import SVGCAGE_ERROR_CODES as ERROR
 from .errors import SvgCageError
 
@@ -230,12 +231,16 @@ def _validate_int(name: str, value: Any, minimum: int = 1) -> int:
 def _validate_float(name: str, value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _invalid_policy(name + " must be a positive number", name)
-    converted = float(value)
+    try:
+        converted = float(value)
+    except (OverflowError, ValueError):
+        raise _invalid_policy(name + " must be a finite positive number", name)
     if converted <= 0 or converted != converted or converted in (float("inf"), float("-inf")):
         raise _invalid_policy(name + " must be a finite positive number", name)
     return converted
 
 
+@harden_frozen_dataclass
 @dataclass(frozen=True)
 class SvgPolicy:
     """Immutable validation and sanitization policy.

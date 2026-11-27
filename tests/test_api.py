@@ -59,6 +59,7 @@ POLICY_VECTORS = [
     ({"max_id_length": 0},),
     ({"max_coordinate_magnitude": 0},),
     ({"max_coordinate_magnitude": float("nan")},),
+    ({"max_coordinate_magnitude": 10 ** 10000},),
     ({"allow_data_images": "yes"},),
     ({"allowed_schemes": {"javascript"}},),
     ({"unknown_option": True},),
@@ -150,6 +151,24 @@ class PublicApiTests(unittest.TestCase):
         policy = SvgPolicy()
         with self.assertRaises(dataclasses.FrozenInstanceError):
             policy.max_bytes = 1
+
+    def test_object_setattr_cannot_mutate_policy(self):
+        policy = SvgPolicy()
+        original = policy.max_bytes
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            object.__setattr__(policy, "max_bytes", 1)
+        self.assertEqual(policy.max_bytes, original)
+
+    def test_object_setattr_cannot_mutate_result_objects(self):
+        result = sanitize_svg("<svg/>")
+        report = audit_svg("<svg/>")
+        original_svg = result.svg
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            object.__setattr__(result, "svg", "<script>alert(1)</script>")
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            object.__setattr__(report, "safe", False)
+        self.assertEqual(result.svg, original_svg)
+        self.assertTrue(report.safe)
 
     def test_policy_replace_returns_new_object(self):
         policy = SvgPolicy()

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
+from ._immutable import harden_frozen_dataclass
 from .errors import SVGCAGE_ERROR_CODES as ERROR
 from .policy import SvgPolicy
 
@@ -33,6 +34,7 @@ ALLOWED_CSS_PROPERTIES = frozenset({
 DANGEROUS_CSS_SCHEMES = frozenset({"javascript", "vbscript", "data", "file", "blob"})
 
 
+@harden_frozen_dataclass
 @dataclass(frozen=True)
 class CssIssue:
     code: str

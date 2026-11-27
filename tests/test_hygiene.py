@@ -1,9 +1,14 @@
 """Repository packaging and hygiene tests."""
 from __future__ import annotations
 
+import importlib.util
+import io
 import os
 import subprocess
+import tarfile
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from helpers import add_generated_tests
@@ -191,6 +196,41 @@ class RepositoryHygieneTests(unittest.TestCase):
     def test_check_dist_script_compiles(self):
         source = (ROOT / "scripts" / "check_dist.py").read_text(encoding="utf-8")
         compile(source, "scripts/check_dist.py", "exec")
+
+    def test_check_dist_rejects_sdist_without_tests(self):
+        spec = importlib.util.spec_from_file_location("pysvgcage_check_dist", ROOT / "scripts" / "check_dist.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        metadata = b"Metadata-Version: 2.1\nName: pysvgcage\nVersion: 1.0.0\nRequires-Python: >=3.9\n"
+
+        def make_fixture(dist, include_tests):
+            with zipfile.ZipFile(str(dist / "pysvgcage-1.0.0-py3-none-any.whl"), "w") as wheel:
+                wheel.writestr("pysvgcage/__init__.py", "")
+                wheel.writestr("pysvgcage/py.typed", "")
+                wheel.writestr("pysvgcage-1.0.0.dist-info/METADATA", metadata)
+            with tarfile.open(str(dist / "pysvgcage-1.0.0.tar.gz"), "w:gz") as sdist:
+                def add(name, data):
+                    encoded = data.encode("utf-8")
+                    info = tarfile.TarInfo("pysvgcage-1.0.0/" + name)
+                    info.size = len(encoded)
+                    sdist.addfile(info, io.BytesIO(encoded))
+                add("PKG-INFO", metadata.decode("utf-8"))
+                add("README.md", "readme")
+                add("pyproject.toml", "[project]")
+                add("src/pysvgcage/__init__.py", "")
+                add("src/pysvgcage/py.typed", "")
+                if include_tests:
+                    add("tests/test_api.py", "import unittest")
+
+        with tempfile.TemporaryDirectory() as missing_folder:
+            missing_dist = Path(missing_folder)
+            make_fixture(missing_dist, False)
+            missing_errors = module.check_dist(missing_dist)
+            self.assertTrue(any("test suite" in error for error in missing_errors), missing_errors)
+        with tempfile.TemporaryDirectory() as complete_folder:
+            complete_dist = Path(complete_folder)
+            make_fixture(complete_dist, True)
+            self.assertEqual(module.check_dist(complete_dist), [])
 
     def test_all_python_files_compile(self):
         for path in tracked_files():

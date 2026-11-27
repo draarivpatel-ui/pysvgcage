@@ -125,6 +125,14 @@ class InputTypeTests(unittest.TestCase):
     def test_memoryview_input(self):
         self.assertTrue(sanitize_svg(memoryview(b"<svg/>")).svg.startswith("<svg"))
 
+    def test_released_memoryview_is_typed_error(self):
+        view = memoryview(b"<svg/>")
+        view.release()
+        with self.assertRaises(SvgCageError) as caught:
+            parse_svg(view)
+        self.assertEqual(caught.exception.code, ERROR["INVALID_INPUT"])
+        self.assertFalse(audit_svg(view).safe)
+
     def test_utf8_bom_input(self):
         self.assertTrue(sanitize_svg(b"\xef\xbb\xbf<svg/>").svg.startswith("<svg"))
 
@@ -164,6 +172,35 @@ def _limit_body(self, vector):
 
 
 add_generated_tests(GeneratedLimitTests, "limit", LIMIT_VECTORS, _limit_body)
+
+
+class DeepTreeAndFindingOverflowTests(unittest.TestCase):
+    def test_deep_nesting_within_configured_bound_does_not_recurse(self):
+        depth = 1200
+        payload = "<svg>" + ("<g>" * (depth - 1)) + ("</g>" * (depth - 1)) + "</svg>"
+        result = sanitize_svg(payload, max_depth=depth, max_elements=depth)
+        self.assertEqual(result.stats.max_depth_observed, depth)
+        self.assertEqual(sanitize_svg(result.svg, max_depth=depth, max_elements=depth).svg, result.svg)
+
+    def test_deep_nesting_beyond_bound_is_typed_error(self):
+        depth = 1200
+        payload = "<svg>" + ("<g>" * depth) + ("</g>" * depth) + "</svg>"
+        with self.assertRaises(SvgCageError) as caught:
+            sanitize_svg(payload, max_depth=32, max_elements=depth + 2)
+        self.assertEqual(caught.exception.code, ERROR["MAX_DEPTH"])
+
+    def test_zero_finding_limit_cannot_make_malicious_input_safe(self):
+        payload = '<svg onload="alert(1)"><script>alert(1)</script></svg>'
+        report = audit_svg(payload, max_findings=0)
+        result = sanitize_svg(payload, max_findings=0)
+        self.assertFalse(report.safe)
+        self.assertFalse(result.safe)
+
+    def test_low_findings_cannot_starve_critical_findings_out_of_audit(self):
+        payload = "<svg>" + ("<!--x--><rect/>" * 5) + '<rect onload="alert(1)"/></svg>'
+        report = audit_svg(payload, max_findings=5)
+        self.assertFalse(report.safe)
+        self.assertTrue(any(finding.severity in ("high", "critical") for finding in report.findings))
 
 
 class GeneratedCoordinateTests(unittest.TestCase):

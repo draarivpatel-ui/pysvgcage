@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
+from ._immutable import harden_frozen_dataclass
+
 
 @dataclass
 class SvgAttribute:
@@ -67,11 +69,13 @@ class SvgElement:
         self.children.append(node)
 
     def iter_elements(self) -> Iterable["SvgElement"]:
-        yield self
-        for child in self.children:
-            if isinstance(child, SvgElement):
-                for descendant in child.iter_elements():
-                    yield descendant
+        stack = [self]
+        while stack:
+            current = stack.pop()
+            yield current
+            for child in reversed(current.children):
+                if isinstance(child, SvgElement):
+                    stack.append(child)
 
     def get_attribute(self, local: str) -> Optional[SvgAttribute]:
         lowered = local.lower()
@@ -98,6 +102,7 @@ class SvgDocument:
             yield from self.root.iter_elements()
 
 
+@harden_frozen_dataclass
 @dataclass(frozen=True)
 class SvgCageFinding:
     """One non-fatal security or conformance finding."""
@@ -136,6 +141,7 @@ class SvgCageFinding:
         return output
 
 
+@harden_frozen_dataclass
 @dataclass(frozen=True)
 class SvgCageStats:
     """Input, output, and tree-size measurements."""
@@ -178,6 +184,7 @@ class SvgCageStats:
         }
 
 
+@harden_frozen_dataclass
 @dataclass(frozen=True)
 class SvgSanitizeResult:
     """Result returned by :func:`pysvgcage.sanitize_svg`."""
@@ -191,7 +198,10 @@ class SvgSanitizeResult:
 
     @property
     def safe(self) -> bool:
-        return not any(finding.severity in ("high", "critical") for finding in self.findings)
+        return (
+            not any(finding.severity in ("high", "critical") for finding in self.findings)
+            and self.stats.findings == len(self.findings)
+        )
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -204,6 +214,7 @@ class SvgSanitizeResult:
         }
 
 
+@harden_frozen_dataclass
 @dataclass(frozen=True)
 class SvgAuditReport:
     """Non-mutating audit result returned by audit and validation APIs."""

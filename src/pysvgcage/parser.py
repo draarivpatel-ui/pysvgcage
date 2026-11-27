@@ -205,10 +205,16 @@ def coerce_source(source: object, policy: SvgPolicy) -> Tuple[str, int]:
     elif isinstance(source, (bytearray, memoryview)):
         # memoryview exposes nbytes directly; bytearray length is likewise
         # available without copying or materializing its contents.
-        byte_count = int(source.nbytes) if isinstance(source, memoryview) else len(source)
+        try:
+            byte_count = int(source.nbytes) if isinstance(source, memoryview) else len(source)
+        except ValueError:
+            raise SvgCageError(ERROR["INVALID_INPUT"], "memoryview input is released or unreadable", {"input_type": type(source).__name__})
         if byte_count > policy.max_bytes:
             raise SvgCageError(ERROR["MAX_BYTES"], "maximum SVG byte length exceeded", {"limit": policy.max_bytes, "actual": byte_count})
-        copied = bytes(source)
+        try:
+            copied = bytes(source)
+        except (TypeError, ValueError):
+            raise SvgCageError(ERROR["INVALID_INPUT"], "bytes-like input cannot be read", {"input_type": type(source).__name__})
         try:
             text = copied.decode("utf-8", "strict")
         except UnicodeDecodeError as error:
@@ -615,10 +621,17 @@ class _SvgXmlParser:
             raise self.error(ERROR["MALFORMED_XML"], "node outside the root element", getattr(node, "position", self.pos))
 
     def _resolve_namespaces(self) -> None:
-        if self.document.root is not None:
-            self._resolve_element_namespaces(self.document.root, {})
+        if self.document.root is None:
+            return
+        stack: List[Tuple[SvgElement, Dict[str, str]]] = [(self.document.root, {})]
+        while stack:
+            element, inherited = stack.pop()
+            scope = self._resolve_element_namespaces(element, inherited)
+            for child in reversed(element.children):
+                if isinstance(child, SvgElement):
+                    stack.append((child, scope))
 
-    def _resolve_element_namespaces(self, element: SvgElement, inherited: Dict[str, str]) -> None:
+    def _resolve_element_namespaces(self, element: SvgElement, inherited: Dict[str, str]) -> Dict[str, str]:
         scope = dict(inherited)
         for attribute in element.attributes:
             if attribute.qname == "xmlns":
@@ -670,9 +683,7 @@ class _SvgXmlParser:
                 raise self.error(ERROR["NAMESPACE_ERROR"], "duplicate attribute after namespace expansion", attribute.position, attribute=attribute.qname)
             expanded_seen.add(expanded_key)
 
-        for child in element.children:
-            if isinstance(child, SvgElement):
-                self._resolve_element_namespaces(child, scope)
+        return scope
 
 
 def parse_document(source: object, policy: SvgPolicy) -> Tuple[SvgDocument, Dict[str, int]]:

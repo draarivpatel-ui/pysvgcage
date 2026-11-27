@@ -56,6 +56,8 @@ def _check_sdist(path: Path, errors: List[str]) -> None:
             _fail(errors, "sdist is missing src/pysvgcage/__init__.py")
         if not any(name.endswith("/README.md") for name in names):
             _fail(errors, "sdist is missing README.md")
+        if not any(name.endswith("/tests/test_api.py") for name in names):
+            _fail(errors, "sdist is missing the test suite")
         for name in names:
             normalized = name.replace("\\", "/")
             if normalized.endswith((".pyc", ".pyo")) or "__pycache__" in normalized:

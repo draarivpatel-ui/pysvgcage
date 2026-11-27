@@ -202,6 +202,13 @@ class _SanitizeState:
         details: Optional[Dict[str, object]] = None,
     ) -> None:
         if len(self.findings) >= self.policy.max_findings:
+            if not self.finding_overflow and self.findings:
+                self.findings[-1] = SvgCageFinding(
+                    code=ERROR["MAX_FINDINGS"],
+                    message="finding limit was reached; later findings are omitted",
+                    severity="high",
+                    details={"limit": self.policy.max_findings},
+                )
             self.finding_overflow = True
             return
         self.findings.append(
@@ -617,7 +624,7 @@ def _sanitize_attributes(source: SvgElement, element_name: str, state: _Sanitize
     return output
 
 
-def _sanitize_element(source: SvgElement, state: _SanitizeState, is_root: bool = False) -> Optional[SvgElement]:
+def _open_sanitized_element(source: SvgElement, state: _SanitizeState) -> Optional[Tuple[SvgElement, bool]]:
     lowered = source.local.lower()
     canonical_name = canonical_element_name(lowered)
 
@@ -687,15 +694,38 @@ def _sanitize_element(source: SvgElement, state: _SanitizeState, is_root: bool =
         else:
             state.strip_element(source, canonical_name, ERROR["CSS_DANGEROUS"], "style element contained no safe rules")
             return None
-        return sanitized
+        return sanitized, False
+    return sanitized, True
 
-    for child in source.children:
+
+def _sanitize_element(source: SvgElement, state: _SanitizeState, is_root: bool = False) -> Optional[SvgElement]:
+    opened = _open_sanitized_element(source, state)
+    if opened is None:
+        return None
+    clean_root, traverse_root = opened
+    if not traverse_root:
+        return clean_root
+
+    stack: List[List[object]] = [[source, clean_root, 0]]
+    while stack:
+        frame = stack[-1]
+        source_element = frame[0]
+        clean_element = frame[1]
+        index = frame[2]
+        if index >= len(source_element.children):
+            stack.pop()
+            if stack:
+                stack[-1][1].children.append(clean_element)
+            continue
+
+        frame[2] = index + 1
+        child = source_element.children[index]
         if isinstance(child, SvgComment):
             state.changed = True
             state.add_finding(
                 ERROR["COMMENT_STRIPPED"],
                 "XML comment was stripped",
-                element=canonical_name,
+                element=clean_element.qname,
                 position=child.position,
                 severity="low",
             )
@@ -706,17 +736,22 @@ def _sanitize_element(source: SvgElement, state: _SanitizeState, is_root: bool =
                 state.add_finding(
                     ERROR["CDATA_STRIPPED"],
                     "CDATA section was canonicalized as escaped text",
-                    element=canonical_name,
+                    element=clean_element.qname,
                     position=child.position,
                     severity="low",
                 )
-            sanitized.children.append(_copy_text(child))
+            clean_element.children.append(_copy_text(child))
             continue
         if isinstance(child, SvgElement):
-            clean_child = _sanitize_element(child, state)
-            if clean_child is not None:
-                sanitized.children.append(clean_child)
-    return sanitized
+            opened_child = _open_sanitized_element(child, state)
+            if opened_child is None:
+                continue
+            clean_child, traverse_child = opened_child
+            if traverse_child:
+                stack.append([child, clean_child, 0])
+            else:
+                clean_element.children.append(clean_child)
+    return clean_root
 
 
 def _attribute_value(element: SvgElement, local_name: str) -> Optional[str]:
@@ -851,15 +886,18 @@ def _analyze_use_graph(root: SvgElement, state: _SanitizeState) -> Tuple[Set[int
 
 
 def _prune_bad_uses(element: SvgElement, bad_uses: Set[int], state: _SanitizeState, reason_code: str) -> None:
-    kept: List[SvgNode] = []
-    for child in element.children:
-        if isinstance(child, SvgElement):
-            if id(child) in bad_uses:
-                state.strip_element(child, "use", reason_code, "use reference cycle or amplification limit was enforced", severity="critical")
-                continue
-            _prune_bad_uses(child, bad_uses, state, reason_code)
-        kept.append(child)
-    element.children = kept
+    stack: List[SvgElement] = [element]
+    while stack:
+        current = stack.pop()
+        kept: List[SvgNode] = []
+        for child in current.children:
+            if isinstance(child, SvgElement):
+                if id(child) in bad_uses:
+                    state.strip_element(child, "use", reason_code, "use reference cycle or amplification limit was enforced", severity="critical")
+                    continue
+                stack.append(child)
+            kept.append(child)
+        current.children = kept
 
 
 def _ensure_root_namespace(document: SvgDocument, root: SvgElement, state: _SanitizeState) -> None:
