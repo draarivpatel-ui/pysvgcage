@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run unit tests
+        run: PYTHONPATH=src python3 -m unittest discover -s tests
+      - name: Run CLI smoke tests
+        run: |
+          printf '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>\n' > /tmp/pysvgcage-ci-safe.svg
+          PYTHONPATH=src python3 -m pysvgcage audit /tmp/pysvgcage-ci-safe.svg --json
+          PYTHONPATH=src python3 -m pysvgcage validate /tmp/pysvgcage-ci-safe.svg
+          PYTHONPATH=src python3 -m pysvgcage sanitize /tmp/pysvgcage-ci-safe.svg --out /tmp/pysvgcage-ci-clean.svg
+          PYTHONPATH=src python3 -m pysvgcage --version
+          printf '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script></svg>\n' > /tmp/pysvgcage-ci-xss.svg
+          if PYTHONPATH=src python3 -m pysvgcage audit /tmp/pysvgcage-ci-xss.svg --json; then
+            echo 'XSS payload unexpectedly passed' >&2
+            exit 1
+          else
+            code=$?
+            if [ "$code" -ne 1 ]; then
+              echo "expected audit exit 1, got $code" >&2
+              exit 1
+            fi
+          fi
+      - name: Install build tooling
+        run: python3 -m pip install build
+      - name: Build source and wheel distributions
+        run: python3 -m build
+      - name: Verify distribution contents
+        run: python3 scripts/check_dist.py dist
